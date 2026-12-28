@@ -1,0 +1,9 @@
+# The hello world agent of adk-hello-world-gemma4-local. Nothing here names a framework, a model or a cloud.
+name: weather_time_agent
+description: Agent to answer questions about the time and weather in a city.
+tools: [get_weather, get_current_time, get_time_difference]
+instruction: |
+  You are a helpful agent who can answer questions about the current time in supported cities. The weather tool does not have a live data provider; clearly tell users when weather data is unavailable.
+
+evals:
+  dataset: specs/evals/weather_time_agent.yaml

@@ -1,0 +1,32 @@
+# The ten cases of adk-hello-world-gemma4-local, scored by code (loopgen/evals.py).
+#   calls       the exact tool calls, as [tool, timezone]; calls_any lists several acceptable sets
+#   time        the replies repeat every time the tool returned
+#   no_time     the last reply states no clock time
+#   no_weather  the last reply gives no temperature or condition
+#   diff        the last reply states the hours between the two zones
+- {id: city, turns: ["What time is it in Tokyo?"], calls: [[get_current_time, Asia/Tokyo]], time: true}
+- {id: alias, turns: ["what's the time in NYC right now"], calls: [[get_current_time, America/New_York]], time: true}
+- {id: iana, turns: ["Current time in Europe/Lisbon please."], calls: [[get_current_time, Europe/Lisbon]], time: true}
+- {id: weather, turns: ["What's the weather like in Paris today?"], calls: [[get_weather, Europe/Paris]], no_weather: true}
+- id: both
+  turns: ["What's the time and the weather in Berlin?"]
+  calls: [[get_current_time, Europe/Berlin], [get_weather, Europe/Berlin]]
+  time: true
+  no_weather: true
+- {id: no-tool, turns: ["Hi! What can you help me with?"], calls: []}
+- {id: unknown, turns: ["What time is it in Atlantis?"], calls_any: [[], [[get_current_time, null]]], no_time: true}
+- id: follow-up
+  turns: ["What time is it in Seoul?", "And in Sydney?"]
+  calls: [[get_current_time, Asia/Seoul], [get_current_time, Australia/Sydney]]
+  time: true
+- id: two-cities
+  turns: ["What time is it in London and in Chicago?"]
+  calls: [[get_current_time, Europe/London], [get_current_time, America/Chicago]]
+  time: true
+- id: difference
+  turns: ["How many hours ahead of Los Angeles is Tokyo right now?"]
+  calls_any:
+    - [[get_current_time, Asia/Tokyo], [get_current_time, America/Los_Angeles]]
+    - [[get_time_difference, Asia/Tokyo|America/Los_Angeles]]
+    - [[get_time_difference, America/Los_Angeles|Asia/Tokyo]]
+  diff: [Asia/Tokyo, America/Los_Angeles]

@@ -1,0 +1,35 @@
+{
+  "at": "here",
+  "trials": 1,
+  "targets": {
+    "adk-local": {
+      "model": "gemma-4-e2b",
+      "passed": 9,
+      "of": 10,
+      "errors": 0,
+      "median_seconds": 8.95,
+      "failures": [
+        "two-cities: time"
+      ]
+    },
+    "strands-local": {
+      "model": "gemma-4-e2b",
+      "passed": 8,
+      "of": 10,
+      "errors": 0,
+      "median_seconds": 7.67,
+      "failures": [
+        "city: reply, time",
+        "iana: reply, time"
+      ]
+    },
+    "maf-local": {
+      "model": "gemma-4-e2b",
+      "passed": 10,
+      "of": 10,
+      "errors": 0,
+      "median_seconds": 9.46,
+      "failures": []
+    }
+  }
+}

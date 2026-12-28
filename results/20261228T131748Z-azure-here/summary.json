@@ -1,0 +1,30 @@
+{
+  "at": "here",
+  "trials": 3,
+  "targets": {
+    "adk-azure": {
+      "model": "gpt-5.4-mini",
+      "passed": 30,
+      "of": 30,
+      "errors": 0,
+      "median_seconds": 1.53,
+      "failures": []
+    },
+    "strands-azure": {
+      "model": "gpt-5.4-mini",
+      "passed": 30,
+      "of": 30,
+      "errors": 0,
+      "median_seconds": 1.55,
+      "failures": []
+    },
+    "maf-azure": {
+      "model": "gpt-5.4-mini",
+      "passed": 30,
+      "of": 30,
+      "errors": 0,
+      "median_seconds": 1.48,
+      "failures": []
+    }
+  }
+}

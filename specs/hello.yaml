@@ -1,0 +1,53 @@
+# The hello world, declared: one agent, and the tags it is built for.
+# A tag is <variant>-<destination>: adk-gcp is the agent on ADK, with a Gemini model, on Cloud Run.
+
+name: hello-world
+agent: specs/agents/weather_time_agent.yaml
+
+# Which framework runs the agent.
+variants:
+  adk: Agent Development Kit
+  strands: Strands Agents
+  maf: Microsoft Agent Framework
+
+# Where the agent runs, and the model it calls there.
+destinations:
+  local:
+    host: docker
+    model: gemma-4-e2b
+    model_api: llamacpp
+    model_url: http://127.0.0.1:8090/v1
+    retry_empty: 2  # Gemma 4 sometimes ends its turn with no text and no tool call: ask again, up to twice
+  gcp:
+    host: cloud-run
+    model: gemini-3-flash-preview
+    model_api: vertex
+    model_location: global
+    region: us-central1
+  aws:
+    host: agentcore
+    model: us.amazon.nova-2-lite-v1:0
+    model_api: bedrock
+    region: us-east-1
+  azure:
+    host: container-apps
+    model: gpt-5.4-mini
+    model_api: foundry
+    region: eastus2
+    # The Foundry account that holds the model deployment. `make foundry` in maf-multi-agent-loop-specs creates it.
+    foundry_group: maf-spec-rg
+
+# The builds, with the port each one takes on this machine.
+targets:
+  adk-local: 8511
+  adk-gcp: 8512
+  adk-aws: 8513
+  adk-azure: 8514
+  strands-local: 8521
+  strands-gcp: 8522
+  strands-aws: 8523
+  strands-azure: 8524
+  maf-local: 8531
+  maf-gcp: 8532
+  maf-aws: 8533
+  maf-azure: 8534

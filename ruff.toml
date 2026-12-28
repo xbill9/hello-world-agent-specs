@@ -1,0 +1,5 @@
+line-length = 130
+extend-exclude = ["build"]  # generated; `make check` compares it with the specs
+
+[lint.isort]
+known-first-party = ["app", "hellogen", "tests"]
