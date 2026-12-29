@@ -51,3 +51,10 @@ targets:
   maf-gcp: 8532
   maf-aws: 8533
   maf-azure: 8534
+
+# The same hello world as three agents that talk A2A on this machine. Each one runs on any tag above:
+# `make mix FRONT=adk-local TIME=strands-azure WEATHER=maf-gcp`. These are the defaults, and the ports.
+mix:
+  front: {agent: specs/agents/front_agent.yaml, tag: adk-local, port: 8541}
+  time: {agent: specs/agents/time_agent.yaml, tag: strands-local, port: 8542}
+  weather: {agent: specs/agents/weather_agent.yaml, tag: maf-local, port: 8543}

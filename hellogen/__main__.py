@@ -6,14 +6,17 @@ python3 -m hellogen check                exit 1 if build/ is stale
 python3 -m hellogen lock                 resolve every build's requirements again (needs uv)
 python3 -m hellogen up | down            run the containers here, with each tag's own model | stop them
 python3 -m hellogen ask "..." | eval     one conversation | the spec's cases (--at here|cloud)
+python3 -m hellogen mix                  run the front, time and weather agents here, each on any tag, over A2A
 python3 -m hellogen apply | destroy      deploy to each tag's destination | delete that
 
--t takes a tag (adk-gcp), a framework (adk), a destination (gcp), `all`, or several with commas.
+-t takes a tag (adk-gcp), a framework (adk), a destination (gcp), `all`, or several with commas;
+down, ask and eval also take `mix`: the three agents that `hellogen mix` started.
 """
 
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import difflib
 import importlib
 import json
@@ -143,14 +146,15 @@ def fetch(url: str, body: dict | None = None, timeout: float = 600) -> dict:
         return json.load(r)
 
 
-def start(t: Target) -> bool:
-    """Build and start one tag's container on 127.0.0.1 and its port."""
-    name = container(t)
-    subprocess.run(["docker", "build", "-q", "-t", name, str(BUILD / t.tag)], check=True, stdout=subprocess.DEVNULL)
+def start(t: Target, name: str = "", settings: dict[str, str] | None = None) -> bool:
+    """Build one tag's image and start it on 127.0.0.1 and the target's port, as `name`, with these settings."""
+    image, name = container(t), name or container(t)
+    subprocess.run(["docker", "build", "-q", "-t", image, str(BUILD / t.tag)], check=True, stdout=subprocess.DEVNULL)
     subprocess.run(["docker", "rm", "-f", name], check=False, capture_output=True)
     extra, env = credentials(t)
+    extra += [x for k, v in (settings or {}).items() for x in ("-e", f"{k}={v}")]
     subprocess.run(["docker", "run", "-d", "--init", "--name", name, "--network", "host", "--user", str(os.getuid()),
-                    "-e", "HOME=/tmp/home", "-e", "HOST=127.0.0.1", "-e", f"PORT={t.port}", *extra, name],
+                    "-e", "HOME=/tmp/home", "-e", "HOST=127.0.0.1", "-e", f"PORT={t.port}", *extra, image],
                    check=True, stdout=subprocess.DEVNULL, env={**os.environ, **env})  # fmt: skip
     for _ in range(60):
         try:
@@ -170,7 +174,43 @@ def cmd_up(hello, targets, args) -> int:
         return int(not all(list(pool.map(start, targets))))
 
 
+def cmd_mix(hello, targets, args) -> int:
+    """Start the three agents of the mix, each on the tag given for it, and tell the front one where the others are."""
+    cmd_generate(hello, targets, args)
+    chosen = {role: getattr(args, role) or part.tag for role, part in hello.mix.items()}
+    if unknown := set(chosen.values()) - set(hello.targets):
+        raise specs.SpecError(f"unknown tag(s) {sorted(unknown)}; tags: {', '.join(hello.targets)}")
+    urls = {f"{p.agent['name'].upper()}_URL": f"http://127.0.0.1:{p.port}/a2a" for p in hello.mix.values()}
+
+    def one(role: str) -> bool:
+        part = hello.mix[role]
+        t = dataclasses.replace(hello.targets[chosen[role]], port=part.port)
+        return start(t, f"hello-mix-{role}", {"AGENT": part.agent["name"], **urls})
+
+    with ThreadPoolExecutor(3) as pool:
+        ok = all(list(pool.map(one, hello.mix)))
+    for role, tag in chosen.items():
+        print(f"{role:8} {tag:14} {hello.targets[tag].dest['model']}")
+    return int(not ok)
+
+
+def running_mix(hello: specs.Hello) -> Target:
+    """The mix that is up, as one target: the front agent's address, named after all three tags."""
+    try:
+        parts = {role: fetch(f"http://127.0.0.1:{p.port}/health", timeout=5) for role, p in hello.mix.items()}
+    except OSError as e:
+        raise specs.SpecError(f"the mix is not running, start it with `make mix`: {e}") from e
+    models = " + ".join(dict.fromkeys(p["model"] for p in parts.values()))
+    dest = {"host": "docker", "model": models}
+    return Target("+".join(p["tag"] for p in parts.values()), "mix", "local", hello.mix["front"].port, dest)
+
+
 def cmd_down(hello, targets, args) -> int:
+    if args.target == "mix":
+        names = [f"hello-mix-{role}" for role in hello.mix]
+        subprocess.run(["docker", "rm", "-f", *names], check=False, capture_output=True)
+        print("stopped the mix")
+        return 0
     for t in targets:
         if subprocess.run(["docker", "rm", "-f", container(t)], check=False, capture_output=True, text=True).stdout:
             print(f"stopped {t.tag}")
@@ -222,6 +262,13 @@ def caller(hello: specs.Hello, at: str):
     return call
 
 
+def trace(r: dict, depth: int = 0) -> list[str]:
+    """Who answered with which tools, one line per agent, those asked over A2A below the one that asked."""
+    used = ", ".join(f"{c['name']}({', '.join(map(str, c['args'].values()))})" for c in r["calls"]) or "no tools"
+    lines = [f"{'  ' * depth}[{r['agent']} on {r['tag']}, {r['model']}, {r['seconds']} s, {used}]"]
+    return lines + [x for c in r["calls"] if "remote" in c for x in trace(c["remote"], depth + 1)]
+
+
 def cmd_ask(hello, targets, args) -> int:
     call, failed = caller(hello, args.at), 0
     for t in targets:
@@ -231,8 +278,7 @@ def cmd_ask(hello, targets, args) -> int:
             print(f"[{t.tag}] FAILED {type(e).__name__}: {e}")
             failed = 1
             continue
-        used = ", ".join(f"{c['name']}({', '.join(map(str, c['args'].values()))})" for c in r["calls"]) or "no tools"
-        print(f"[{r['tag']}, {r['model']}, {r['seconds']} s, {used}]")
+        print("\n".join(trace(r)))
         print("\n".join(r["replies"]) + "\n", flush=True)
     return failed
 
@@ -281,9 +327,12 @@ def cmd_eval(hello, targets, args) -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(prog="hellogen", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("list", "plan", "generate", "check", "lock", "up", "down", "ask", "eval", "apply", "destroy"):
+    for name in ("list", "plan", "generate", "check", "lock", "up", "mix", "down", "ask", "eval", "apply", "destroy"):
         p = sub.add_parser(name)
         p.add_argument("-t", "--target", default="all" if name in ("list", "lock") else "local")
+        if name == "mix":
+            for role in ("front", "time", "weather"):
+                p.add_argument(f"--{role}", metavar="TAG", help="default: the one in specs/hello.yaml")
         if name == "plan":
             p.add_argument("--diff", action="store_true")
         if name in ("ask", "eval"):
@@ -295,7 +344,11 @@ def main() -> int:
     args = ap.parse_args()
     try:
         hello = specs.load()
-        return globals()[f"cmd_{args.cmd}"](hello, hello.select(args.target), args)
+        if args.target == "mix" and args.cmd in ("down", "ask", "eval"):
+            targets = [] if args.cmd == "down" else [running_mix(hello)]
+        else:
+            targets = hello.select(args.target)
+        return globals()[f"cmd_{args.cmd}"](hello, targets, args)
     except specs.SpecError as e:
         print(e, file=sys.stderr)
         return 1

@@ -40,6 +40,8 @@ The ten eval cases, with the containers on one machine (Core i7-1360P): passed, 
 One trial per case for `local`, three for `azure`; the two evals ran at the same time. Every failure is in the `summary.json` of its run under `results/`.
 
 - 🟢 All 12 images build and start.
+- 🟢 The three-agent mix, all on Gemma 4 E2B on this machine (2026-12-29): 10 of 10, median 19.88 s, one trial per case.
+- ⚠️ A mix with a cloud model in it has not been run.
 - ⚠️ The `gcp` and `aws` builds have not called their models yet.
 - ⚠️ `make apply` has not been run for `gcp`, `aws` or `azure`. The tests cover what the deployers would send, and the three AgentCore code zips build with arm64 wheels.
 
@@ -63,6 +65,29 @@ make destroy TARGET=azure
 
 `serve.sh` reads the llama.cpp binary and the weights from a [gemma4-dev](https://github.com/xbill9/gemma4-dev) rig; set `RIG` to the one for your machine. The azure tags need a Foundry account with a `gpt-5.4-mini` deployment in the resource group named by `foundry_group`; `make foundry` in [maf-multi-agent-loop-specs](https://github.com/xbill9/maf-multi-agent-loop-specs) creates it.
 
+### Three agents over A2A
+
+`make mix` runs the same hello world as three agents on this machine: a front agent that talks to the user, a time agent and a weather agent. The front agent has no tools of its own and asks the other two over [A2A](https://a2a-protocol.org). Each one runs on any tag.
+
+```bash
+make mix                         # adk-local in front, strands-local for time, maf-local for weather
+make ask TARGET=mix PROMPT="What's the time and the weather in Berlin?"
+make eval TARGET=mix             # the same ten cases, graded on the tools behind the remote agents
+make down TARGET=mix
+
+make mix FRONT=adk-local TIME=strands-azure WEATHER=maf-gcp
+```
+
+`ask` prints who answered, with the agents asked over A2A below the one that asked:
+
+```
+[front_agent on adk-local, gemma-4-e2b, 36.484 s, weather_agent(What is the weather in Berlin?), time_agent(What is the time in Berlin?)]
+  [weather_agent on maf-local, gemma-4-e2b, 12.825 s, get_weather(Berlin)]
+  [time_agent on strands-local, gemma-4-e2b, 18.591 s, get_current_time(Berlin)]
+```
+
+The agents are in `specs/agents/`, and their default tags and ports under `mix` in `specs/hello.yaml`. `make apply` does not deploy the mix.
+
 ### What `make apply` makes
 
 | Destination | Creates | Who can call it |
@@ -76,7 +101,7 @@ make destroy TARGET=azure
 
 ## The service
 
-Every build has the same HTTP interface: `POST /run` (and `/invocations`, for AgentCore) takes `{"prompt": "..."}` or `{"turns": ["...", "..."]}` and returns every reply with the tool calls behind it. Each request is a conversation of its own and nothing is kept afterwards.
+Every build has the same HTTP interface: `POST /run` (and `/invocations`, for AgentCore) takes `{"prompt": "..."}` or `{"turns": ["...", "..."]}` and returns every reply with the tool calls behind it. Each request is a conversation of its own and nothing is kept afterwards. The same agent answers A2A at `/a2a`.
 
 ## Change something
 

@@ -1,29 +1,23 @@
 """The specs, the tags and the rendered builds (no model, no network)."""
 
-import copy
+import os
 import unittest
-
-import yaml
 
 from hellogen import specs
 
 
-def raw():
-    spec = yaml.safe_load((specs.ROOT / "specs/hello.yaml").read_text())
-    return spec, yaml.safe_load((specs.ROOT / spec["agent"]).read_text())
-
-
 class Specs(unittest.TestCase):
     def setUp(self):
-        self.spec, self.agent = copy.deepcopy(raw())
+        self.spec, self.agents = specs.read()
+        self.agent = self.agents[self.spec["agent"]]
 
     def refused(self, words):
         with self.assertRaisesRegex(specs.SpecError, words):
-            specs.parse(self.spec, self.agent)
+            specs.parse(self.spec, self.agents)
 
     def test_every_framework_has_every_destination(self):
         want = {f"{v}-{d}" for v in ("adk", "strands", "maf") for d in ("local", "gcp", "aws", "azure")}
-        self.assertEqual(set(specs.parse(self.spec, self.agent).targets), want)
+        self.assertEqual(set(specs.parse(self.spec, self.agents).targets), want)
 
     def test_every_build_compiles_and_carries_the_spec(self):
         hello = specs.load()
@@ -34,11 +28,19 @@ class Specs(unittest.TestCase):
                     if path.endswith(".py"):
                         compile(text, path, "exec")
                 scope = {}
-                main = files["app/main.py"].replace("from app", "#")
-                stubs = {"tools": specs.tool_module, "recorded": lambda f: f.__name__, "service": lambda *a: a}
+                main = files["app/main.py"].replace("from app", "#").replace("import os", "")
+                stubs = {
+                    "tools": specs.tool_module,
+                    "recorded": lambda f: f.__name__,
+                    "service": lambda *a: a,
+                    "remote": lambda n, d: n,
+                    "os": os,
+                }
                 stubs |= {"make_model": lambda *a, **k: (a, k), "HelloAgent": lambda **k: k}
                 exec(main, stubs, scope)  # noqa: S102
-                agent, tag, model = scope["app"]
+                agent, name, _, tag, model = scope["app"]
+                self.assertEqual(name, "weather_time_agent")
+                self.assertEqual(scope["AGENTS"]["front_agent"]["tools"], ["time_agent", "weather_agent"])
                 self.assertEqual((tag, model), (t.tag, t.dest["model"]))
                 self.assertEqual(agent["instruction"], hello.agent["instruction"].strip())
                 self.assertEqual(agent["tools"], hello.agent["tools"])
@@ -71,6 +73,14 @@ class Specs(unittest.TestCase):
 
     def test_tag_without_a_destination(self):
         self.spec["targets"]["adk-oracle"] = 8599
+        self.refused("adk-oracle")
+
+    def test_remote_outside_the_mix(self):
+        self.agents["specs/agents/front_agent.yaml"]["remotes"].append("news_agent")
+        self.refused("news_agent")
+
+    def test_mix_on_an_unknown_tag(self):
+        self.spec["mix"]["time"]["tag"] = "adk-oracle"
         self.refused("adk-oracle")
 
     def test_shared_port(self):

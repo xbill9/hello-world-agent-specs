@@ -1,0 +1,6 @@
+# One third of the hello world, for `make mix`: the weather.
+name: weather_agent
+description: Answers questions about the weather in a city.
+tools: [get_weather]
+instruction: |
+  You answer questions about the weather in a city. Call your tool for the city you are asked about. It does not have a live data provider; clearly say when weather data is unavailable.

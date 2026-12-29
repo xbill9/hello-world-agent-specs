@@ -3,11 +3,14 @@
 TARGET ?= local
 AT ?= here
 TRIALS ?= 1
+FRONT ?=
+TIME ?=
+WEATHER ?=
 PROMPT ?= What time is it in Tokyo?
 
 HELLOGEN := python3 -m hellogen
 
-.PHONY: all help list lock install lint test test-image check plan diff generate serve stop up down ask eval apply destroy clean
+.PHONY: all help list lock install lint test test-image check plan diff generate serve stop up mix down ask eval apply destroy clean
 
 all: help
 
@@ -19,6 +22,7 @@ help:
 	@echo "make generate    specs/ -> build/"
 	@echo "make serve       Gemma 4 E2B on 127.0.0.1:8090, for the local tags (make stop)"
 	@echo "make up          run TARGET's containers on this machine, each with its own model (make down)"
+	@echo "make mix         three agents here over A2A, each on any tag (FRONT=, TIME=, WEATHER=); then TARGET=mix for ask, eval, down"
 	@echo "make apply       deploy TARGET: Docker here, Cloud Run, Bedrock AgentCore or Azure Container Apps"
 	@echo "make ask         one prompt (PROMPT=..., AT=here|cloud)"
 	@echo "make eval        the ten eval cases (TRIALS=n, AT=here|cloud)"
@@ -36,7 +40,7 @@ lock:
 	$(HELLOGEN) lock
 
 install:
-	python3 -m pip install pyyaml boto3 ruff fastapi uvicorn google-adk litellm "strands-agents[openai]" agent-framework-core agent-framework-openai
+	python3 -m pip install pyyaml boto3 ruff fastapi uvicorn "a2a-sdk[http-server]" httpx google-adk litellm "strands-agents[openai]" agent-framework-core agent-framework-openai
 
 lint:
 	ruff check .
@@ -71,6 +75,9 @@ stop:
 
 up:
 	$(HELLOGEN) up -t $(TARGET)
+
+mix:
+	$(HELLOGEN) mix $(if $(FRONT),--front $(FRONT)) $(if $(TIME),--time $(TIME)) $(if $(WEATHER),--weather $(WEATHER))
 
 down:
 	$(HELLOGEN) down -t $(TARGET)

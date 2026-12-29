@@ -1,0 +1,14 @@
+{
+  "at": "here",
+  "trials": 1,
+  "targets": {
+    "adk-local+strands-local+maf-local": {
+      "model": "gemma-4-e2b",
+      "passed": 10,
+      "of": 10,
+      "errors": 0,
+      "median_seconds": 19.88,
+      "failures": []
+    }
+  }
+}

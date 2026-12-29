@@ -43,6 +43,11 @@ class Grade(unittest.TestCase):
         self.assertTrue(all(evals.grade(AHEAD, reply("Tokyo is **16** hours ahead.", DIFF)).values()))
         self.assertFalse(evals.grade(AHEAD, reply("Tokyo is 17 hours ahead.", DIFF))["diff"])
 
+    def test_calls_behind_a_remote_agent_count_as_the_calls(self):
+        behind = reply("14:05", TOKYO)
+        front = {"replies": ["It is 14:05."], "calls": [{"name": "time_agent", "args": {}, "result": "", "remote": behind}]}
+        self.assertTrue(all(evals.grade(CITY, front).values()))
+
     def test_unknown_key(self):
         with self.assertRaises(ValueError):
             evals.grade({"id": "x", "tone": "kind"}, reply("hi"))

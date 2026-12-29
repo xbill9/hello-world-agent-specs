@@ -26,7 +26,7 @@ MODEL_ARGS = {
 HOSTS = {"docker": set(), "cloud-run": {"region"}, "agentcore": {"region"}, "container-apps": {"region", "foundry_group"}}
 
 # Packages by framework and model API; `make lock` resolves them into locks/<tag>.txt.
-SERVICE = ["fastapi", "uvicorn", "tzdata"]
+SERVICE = ["fastapi", "uvicorn", "tzdata", "a2a-sdk[http-server]>=1.4.1", "httpx"]
 REQUIREMENTS = {
     ("adk", "llamacpp"): ["google-adk>=2.17.1", "litellm>=1.114.1"],
     ("adk", "vertex"): ["google-adk>=2.17.1"],
@@ -65,9 +65,19 @@ class Target:
 
 
 @dataclass(frozen=True)
+class Part:
+    """One agent of the mix: its spec, the tag it runs on unless told otherwise, and its port."""
+
+    agent: dict
+    tag: str
+    port: int
+
+
+@dataclass(frozen=True)
 class Hello:
     name: str
     agent: dict
+    mix: dict[str, Part]
     targets: dict[str, Target]
 
     def select(self, wanted: str) -> list[Target]:
@@ -88,12 +98,19 @@ def _known(where: str, got: dict, required: set[str], optional: set[str] = froze
         raise SpecError(f"{where}: missing key(s) {sorted(missing)}")
 
 
-def parse(spec: dict, agent: dict) -> Hello:
-    _known("hello.yaml", spec, {"name", "agent", "variants", "destinations", "targets"})
-    _known("agent", agent, {"name", "description", "instruction", "tools"}, {"evals"})
+def check_agent(agent: dict) -> None:
+    where = f"agent {agent.get('name')}"
+    _known(where, agent, {"name", "description", "instruction"}, {"tools", "remotes", "evals"})
     offered = {n for n, f in inspect.getmembers(tool_module, inspect.isfunction) if n.startswith("get_")}
-    if unknown := set(agent["tools"]) - offered:
-        raise SpecError(f"agent: unknown tool(s) {sorted(unknown)}; known: {sorted(offered)}")
+    if unknown := set(agent.get("tools", [])) - offered:
+        raise SpecError(f"{where}: unknown tool(s) {sorted(unknown)}; known: {sorted(offered)}")
+
+
+def parse(spec: dict, agents: dict[str, dict]) -> Hello:
+    """The checked specs; `agents` holds each agent spec by the path hello.yaml gives."""
+    _known("hello.yaml", spec, {"name", "agent", "variants", "destinations", "targets", "mix"})
+    for agent in agents.values():
+        check_agent(agent)
     if unknown := set(spec["variants"]) - {v for v, _ in REQUIREMENTS}:
         raise SpecError(f"unknown variant(s) {sorted(unknown)}")
     for name, d in spec["destinations"].items():
@@ -110,46 +127,77 @@ def parse(spec: dict, agent: dict) -> Hello:
         if variant not in spec["variants"] or destination not in spec["destinations"]:
             raise SpecError(f"target {tag!r} is not <variant>-<destination>")
         targets[tag] = Target(tag, variant, destination, port, spec["destinations"][destination])
-    if len({t.port for t in targets.values()}) < len(targets):
-        raise SpecError("two targets have the same port")
-    return Hello(spec["name"], agent, targets)
+    _known("mix", spec["mix"], {"front", "time", "weather"})
+    mix = {}
+    for role, m in spec["mix"].items():
+        _known(f"mix {role}", m, {"agent", "tag", "port"})
+        if m["tag"] not in targets:
+            raise SpecError(f"mix {role}: unknown tag {m['tag']!r}")
+        mix[role] = Part(agents[m["agent"]], m["tag"], m["port"])
+    names = {p.agent["name"] for p in mix.values()}
+    for agent in agents.values():
+        if unknown := set(agent.get("remotes", [])) - (names - {agent["name"]}):
+            raise SpecError(f"agent {agent['name']}: remote(s) not in the mix: {sorted(unknown)}")
+    if len({x.port for x in [*targets.values(), *mix.values()]}) < len(targets) + len(mix):
+        raise SpecError("two agents have the same port")
+    return Hello(spec["name"], agents[spec["agent"]], mix, targets)
+
+
+def read() -> tuple[dict, dict[str, dict]]:
+    spec = yaml.safe_load((ROOT / "specs/hello.yaml").read_text())
+    paths = [spec["agent"], *(m["agent"] for m in spec["mix"].values())]
+    return spec, {path: yaml.safe_load((ROOT / path).read_text()) for path in paths}
 
 
 def load() -> Hello:
-    spec = yaml.safe_load((ROOT / "specs/hello.yaml").read_text())
-    return parse(spec, yaml.safe_load((ROOT / spec["agent"]).read_text()))
+    return parse(*read())
 
 
 def _py(value) -> str:
     return json.dumps(value, ensure_ascii=False) if isinstance(value, str) else repr(value)
 
 
+def _agent_entry(a: dict, about: dict[str, str]) -> str:
+    items = [f"recorded(tools.{n})" for n in a.get("tools", [])]
+    items += [f"remote({_py(n)}, {_py(about[n])})" for n in a.get("remotes", [])]
+    lines = "".join(f"            {i},\n" for i in items)
+    return f"""    {_py(a["name"])}: {{
+        "description": {_py(a["description"])},
+        "instruction": {_py(a["instruction"].strip())},
+        "tools": [
+{lines}        ],
+    }},
+"""
+
+
 def agent_source(hello: Hello, t: Target) -> str:
-    """app/main.py: the agent's text and tools from the spec, wired to this tag's framework and model."""
-    a = hello.agent
+    """app/main.py: the agents' text and tools from the specs, wired to this tag's framework and model."""
     names = MODEL_ARGS[t.dest["model_api"]]
     args = "".join(f", {arg}={_py(t.dest[key])}" for key, arg in names.items() if key in t.dest)
-    tools = "".join(f"        recorded(tools.{n}),\n" for n in a["tools"])
+    agents = [hello.agent, *(p.agent for p in hello.mix.values())]
+    about = {a["name"]: a["description"] for a in agents}
+    entries = "".join(_agent_entry(a, about) for a in agents)
     return f"""# Generated by hellogen from specs/ for {t.tag}. Edit the spec, not this file.
+
+import os
 
 from app import tools
 from app.framework import HelloAgent
 from app.model import make_model
+from app.remote import remote
 from app.service import recorded, service
 
 TAG = {_py(t.tag)}
 MODEL = {_py(t.dest["model"])}
 
-agent = HelloAgent(
-    name={_py(a["name"])},
-    description={_py(a["description"])},
-    instruction={_py(a["instruction"].strip())},
-    model=make_model(MODEL{args}),
-    tools=[
-{tools}    ],
-)
+# AGENT picks the one this container is: the whole hello world, or one part of the mix.
+AGENTS = {{
+{entries}}}
+NAME = os.environ.get("AGENT", {_py(hello.agent["name"])})
 
-app = service(agent, TAG, MODEL)
+agent = HelloAgent(name=NAME, model=make_model(MODEL{args}), **AGENTS[NAME])
+
+app = service(agent, NAME, AGENTS[NAME]["description"], TAG, MODEL)
 """
 
 
@@ -164,6 +212,7 @@ def files(hello: Hello, t: Target) -> dict[str, str]:
         "requirements.txt": lock,
         "app/tools.py": TEMPLATE / "tools.py",
         "app/service.py": TEMPLATE / "service.py",
+        "app/remote.py": TEMPLATE / "remote.py",
         "app/framework.py": TEMPLATE / f"{t.variant}.py",
         "app/model.py": TEMPLATE / "models" / f"{t.variant}_{api}.py",
         **({"app/entra.py": TEMPLATE / "entra.py"} if api == "foundry" else {}),

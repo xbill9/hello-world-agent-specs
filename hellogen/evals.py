@@ -32,15 +32,21 @@ def says(text: str, hhmm: str) -> bool:
     return any(re.search(rf"(?<!\d){x}:{m}", text) for x in {f"{h:02d}", str(h), str(twelve), f"{twelve:02d}"})
 
 
+def tool_calls(reply: dict) -> list[dict]:
+    """The calls to the tools themselves: those behind a remote agent's reply stand in for the call to it."""
+    return [x for c in reply["calls"] for x in (tool_calls(c["remote"]) if "remote" in c else [c])]
+
+
 def grade(case: dict, reply: dict) -> dict[str, bool]:
     if extra := set(case) - KEYS:
         raise ValueError(f"{case['id']}: unsupported key(s) {sorted(extra)}")
-    got = sorted(([c["name"], zone(c["args"])] for c in reply["calls"]), key=str)
+    made = tool_calls(reply)
+    got = sorted(([c["name"], zone(c["args"])] for c in made), key=str)
     last, everything = reply["replies"][-1], " ".join(reply["replies"])
     wanted = case.get("calls_any", [case.get("calls", [])])
     checks = {"calls": any(got == sorted(w, key=str) for w in wanted), "reply": all(r.strip() for r in reply["replies"])}
     if case.get("time"):
-        reports = [str(c["result"].get("report", "")) for c in reply["calls"]]
+        reports = [str(c["result"].get("report", "")) for c in made]
         times = [m[1] for r in reports if (m := re.search(r"\d{4}-\d{2}-\d{2} (\d{2}:\d{2})", r))]
         checks["time"] = bool(times) and all(says(everything, t) for t in times)
     if case.get("no_time"):
